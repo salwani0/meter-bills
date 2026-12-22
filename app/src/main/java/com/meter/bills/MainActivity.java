@@ -9,7 +9,7 @@ import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.core.content.FileProvider;
-import androidx.core.print.PrintHelper;
+import androidx.print.PrintHelper;
 import java.io.File;
 import java.io.FileOutputStream;
 
