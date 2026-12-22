@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>فواتير الكهرباء</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#f3f5f7;color:#17212b;padding-bottom:76px}
+header{background:#0f5c73;color:#fff;padding:14px 16px;font-size:18px;font-weight:700}
+main{padding:12px;max-width:640px;margin:auto}
+.card{background:#fff;border-radius:12px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px #0002}
+h3{font-size:16px;margin-bottom:6px}
+label{display:block;font-size:13px;color:#5b6773;margin:8px 0 4px}
+input{width:100%;font:inherit;padding:10px;border:1px solid #c8d0d8;border-radius:8px;background:#fff;color:inherit}
+textarea{width:100%;height:110px;font-size:12px;direction:ltr}
+button{font:inherit;border:0;border-radius:8px;padding:10px 14px;background:#0f5c73;color:#fff;margin:8px 0 0 4px}
+button.s{background:#e3e9ee;color:#17212b}
+button.d{background:#b3362c}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+.muted{font-size:13px;color:#5b6773}
+.big{font-size:18px;font-weight:700;color:#0f5c73}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid #d5dce2}
+nav button{flex:1;margin:0;border-radius:0;background:none;color:#5b6773;padding:16px 4px}
+nav button.on{color:#0f5c73;font-weight:700;border-top:3px solid #0f5c73}
+#modal{position:fixed;inset:0;background:#0009;display:none;overflow:auto;padding:16px;z-index:5}
+#modal .card{max-width:420px;margin:auto}
+#modal img{width:100%;border:1px solid #ddd}
+#toast{position:fixed;bottom:84px;left:16px;right:16px;background:#17212b;color:#fff;padding:12px;border-radius:8px;display:none;text-align:center;z-index:9}
+</style>
+</head>
+<body>
+<header id="title">فواتير الكهرباء</header>
+<main id="view"></main>
+<nav id="nav"></nav>
+<div id="modal"><div class="card" id="box"></div></div>
+<div id="toast"></div>
+<script>
+const KEY='meterApp1';
+const blank=()=>({name:'',phone:'',price:0,fee:0,apts:[],recs:[],next:1,seq:1});
+let db=blank();
+try{db=Object.assign(blank(),JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
+const now=new Date();
+let month=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
+let tab='read';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function num(v){
+  v=String(v).trim().replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/٫/g,'.').replace(/[,٬]/g,'');
+  return /^\d+(\.\d+)?$/.test(v)?Number(v):NaN;
+}
+const r2=n=>Math.round((n+Number.EPSILON)*100)/100;
+const fmt=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast('تعذر الحفظ على هذا الجهاز')}}
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t.h);t.h=setTimeout(()=>t.style.display='none',3000)}
+function modal(h){$('#box').innerHTML=h;$('#modal').style.display='block'}
+function closeM(){$('#modal').style.display='none'}
+function ask(m,fn){modal('<p>'+esc(m)+'</p><button class="d" id="yes">تأكيد</button><button class="s" onclick="closeM()">إلغاء</button>');$('#yes').onclick=()=>{closeM();fn()}}
+const rec=(a,m)=>db.recs.find(r=>r.apt===a&&r.month===m);
+const lastBefore=(a,m)=>db.recs.filter(r=>r.apt===a&&r.month<m).sort((x,y)=>y.month.localeCompare(x.month))[0];
+const monthPick=()=>'<div class="card"><label>شهر الفاتورة</label><input type="month" value="'+month+'" onchange="if(this.value){month=this.value;render()}"></div>';
+
+const views={
+read(){
+  if(!(db.price>0))return '<div class="card">ابدأ بإدخال سعر الكيلوواط.<br><button onclick="go(\'set\')">فتح الإعدادات</button></div>';
+  if(!db.apts.length)return '<div class="card">أضف الشقق أولاً.<br><button onclick="go(\'apts\')">إضافة شقة</button></div>';
+  return monthPick()+db.apts.map(a=>{
+    const r=rec(a.id,month),p=lastBefore(a.id,month);
+    const prev=r?r.prev:(p?p.cur:a.start);
+    return '<div class="card"><h3>'+esc(a.name)+'</h3><div class="muted">'+esc(a.tenant)+'</div><div class="row"><div><label>القراءة السابقة</label><input inputmode="decimal" id="p'+a.id+'" value="'+prev+'" oninput="calc('+a.id+')"></div><div><label>القراءة الحالية</label><input inputmode="decimal" id="c'+a.id+'" value="'+(r?r.cur:'')+'" oninput="calc('+a.id+')"></div></div><p id="o'+a.id+'" class="big" style="margin-top:8px">'+(r?fmt(r.kwh)+' ك.و = '+fmt(r.total)+' ريال':'')+'</p><button onclick="saveRead('+a.id+')">'+(r?'تحديث':'حفظ')+'</button>'+(r?'<button class="s" onclick="invoice('+r.id+')">الفاتورة</button>':'')+'</div>';
+  }).join('');
+},
+recs(){
+  const l=db.recs.filter(r=>r.month===month).sort((x,y)=>x.no-y.no);
+  const sum=k=>r2(l.reduce((s,r)=>s+r[k],0));
+  const due=r2(l.filter(r=>!r.paid).reduce((s,r)=>s+r.total,0));
+  return monthPick()+'<div class="card"><div>الاستهلاك: <b>'+fmt(sum('kwh'))+' ك.و</b></div><div>الإجمالي: <b>'+fmt(sum('total'))+' ريال</b></div><div>غير المسدد: <b>'+fmt(due)+' ريال</b></div></div>'+(l.length?l.map(r=>'<div class="card"><h3>'+esc(r.aptName)+' — فاتورة '+r.no+'</h3><div class="muted">'+esc(r.tenant)+'</div><div class="big">'+fmt(r.total)+' ريال</div><div class="muted">'+fmt(r.kwh)+' ك.و · '+(r.paid?'مسددة ✓':'غير مسددة')+'</div><button onclick="invoice('+r.id+')">الفاتورة</button><button class="s" onclick="paid('+r.id+')">'+(r.paid?'إلغاء السداد':'تم السداد')+'</button><button class="d" onclick="delRec('+r.id+')">حذف</button></div>').join(''):'<div class="card muted">لا توجد فواتير لهذا الشهر.</div>');
+},
+apts(){
+  return '<div class="card"><h3>إضافة شقة</h3><label>رقم أو اسم الشقة</label><input id="an"><label>اسم الساكن</label><input id="at"><label>قراءة العداد عند البداية</label><input id="as" inputmode="decimal" value="0"><button onclick="addApt()">إضافة</button></div>'+db.apts.map(a=>'<div class="card"><h3>'+esc(a.name)+'</h3><div class="muted">'+esc(a.tenant)+' · قراءة البداية '+a.start+'</div><button class="s" onclick="editApt('+a.id+')">تعديل</button><button class="d" onclick="delApt('+a.id+')">حذف</button></div>').join('');
+},
+set(){
+  return '<div class="card"><label>اسم المبنى أو صاحب العداد</label><input id="sn" value="'+esc(db.name)+'"><label>رقم الهاتف</label><input id="sp" inputmode="tel" value="'+esc(db.phone)+'"><label>سعر الكيلوواط (ريال)</label><input id="sk" inputmode="decimal" value="'+(db.price||'')+'"><label>رسوم شهرية ثابتة لكل شقة (0 إن لم توجد)</label><input id="sf" inputmode="decimal" value="'+db.fee+'"><button onclick="saveSet()">حفظ الإعدادات</button></div><div class="card"><h3>النسخ الاحتياطي</h3><div class="muted">انسخ النص واحفظه في مكان آمن. للاستعادة الصقه ثم اضغط استعادة.</div><textarea id="bk"></textarea><button onclick="backup()">إنشاء ونسخ</button><button class="s" onclick="restore()">استعادة</button></div>';
+}};
+
+function render(){
+  $('#title').textContent=db.name?'كهرباء — '+db.name:'فواتير الكهرباء';
+  $('#view').innerHTML=views[tab]();
+  $('#nav').innerHTML=[['read','القراءات'],['recs','السجلات'],['apts','الشقق'],['set','الإعدادات']].map(([k,v])=>'<button class="'+(k===tab?'on':'')+'" onclick="go(\''+k+'\')">'+v+'</button>').join('');
+}
+function go(t){tab=t;render();scrollTo(0,0)}
+function calc(id){
+  const p=num($('#p'+id).value),c=num($('#c'+id).value),o=$('#o'+id);
+  if(isNaN(p)||isNaN(c)){o.textContent='';return}
+  if(c<p){o.textContent='القراءة الحالية أقل من السابقة';return}
+  const k=r2(c-p);o.textContent=fmt(k)+' ك.و = '+fmt(r2(k*priceFor(id)+feeFor(id)))+' ريال';
+}
+const priceFor=id=>rec(id,month)?.price??db.price;
+const feeFor=id=>rec(id,month)?.fee??db.fee;
+function saveRead(id){
+  const a=db.apts.find(x=>x.id===id),p=num($('#p'+id).value),c=num($('#c'+id).value);
+  if(isNaN(p)||isNaN(c))return toast('أدخل القراءتين بأرقام صحيحة');
+  if(c<p)return toast('القراءة الحالية أقل من السابقة');
+  const old=rec(id,month),price=priceFor(id),fee=feeFor(id),kwh=r2(c-p);
+  const r={id:old?old.id:db.next++,no:old?old.no:db.seq++,apt:id,aptName:a.name,tenant:a.tenant,month,prev:p,cur:c,kwh,price,fee,total:r2(kwh*price+fee),paid:false,date:new Date().toLocaleDateString('en-GB')};
+  const put=()=>{if(old)db.recs.splice(db.recs.indexOf(old),1);db.recs.push(r);save();render();
+    const later=db.recs.some(x=>x.apt===id&&x.month>month);
+    toast(later&&old?'تم الحفظ. راجع القراءة السابقة في الأشهر اللاحقة':'تم الحفظ')};
+  old?ask('تحديث فاتورة هذا الشهر؟ ستعود حالتها إلى غير مسددة.',put):put();
+}
+function addApt(){
+  const n=$('#an').value.trim(),s=num($('#as').value);
+  if(!n||isNaN(s))return toast('أدخل اسم الشقة وقراءة البداية');
+  db.apts.push({id:db.next++,name:n,tenant:$('#at').value.trim(),start:s});save();render();
+}
+function editApt(id){
+  const a=db.apts.find(x=>x.id===id);
+  modal('<label>الشقة</label><input id="en" value="'+esc(a.name)+'"><label>الساكن</label><input id="et" value="'+esc(a.tenant)+'"><label>قراءة البداية</label><input id="es" inputmode="decimal" value="'+a.start+'"><button id="ok">حفظ</button><button class="s" onclick="closeM()">إلغاء</button>');
+  $('#ok').onclick=()=>{const n=$('#en').value.trim(),s=num($('#es').value);if(!n||isNaN(s))return toast('بيانات غير صحيحة');Object.assign(a,{name:n,tenant:$('#et').value.trim(),start:s});save();closeM();render()};
+}
+function delApt(id){ask('حذف الشقة؟ تبقى فواتيرها السابقة في السجلات.',()=>{db.apts=db.apts.filter(a=>a.id!==id);save();render()})}
+function delRec(id){ask('حذف الفاتورة نهائياً؟',()=>{db.recs=db.recs.filter(r=>r.id!==id);save();render()})}
+function paid(id){const r=db.recs.find(x=>x.id===id);r.paid=!r.paid;save();render()}
+function saveSet(){
+  const k=num($('#sk').value),f=num($('#sf').value||'0');
+  if(!(k>0)||isNaN(f))return toast('أدخل سعراً صحيحاً');
+  Object.assign(db,{name:$('#sn').value.trim(),phone:$('#sp').value.trim(),price:k,fee:f});save();render();toast('تم الحفظ');
+}
+function backup(){const t=$('#bk');t.value=JSON.stringify(db);t.select();
+  if(window.Android){Android.share(t.value);return}
+  let ok=false;try{ok=document.execCommand('copy')}catch(e){}
+  toast(ok?'تم النسخ':'انسخ النص يدوياً')}
+function restore(){
+  let d;try{d=JSON.parse($('#bk').value);if(!Array.isArray(d.apts)||!Array.isArray(d.recs))throw 0}catch(e){return toast('النص غير صالح')}
+  ask('سيتم استبدال كل البيانات الحالية. متابعة؟',()=>{db=Object.assign(blank(),d);save();render();toast('تمت الاستعادة')});
+}
+function draw(r){
+  const rows=[['رقم الفاتورة',r.no],['تاريخ الإصدار',r.date],['عن شهر',r.month],['الشقة',r.aptName],['الساكن',r.tenant||'—'],['القراءة السابقة',fmt(r.prev)],['القراءة الحالية',fmt(r.cur)],['الاستهلاك (ك.و)',fmt(r.kwh)],['سعر الكيلوواط',fmt(r.price)+' ريال']];
+  if(r.fee)rows.push(['رسوم ثابتة',fmt(r.fee)+' ريال']);
+  const c=document.createElement('canvas');c.width=720;c.height=330+rows.length*56;
+  const x=c.getContext('2d');x.direction='rtl';
+  const t=(s,px,y,al,f,col)=>{x.font=f+'px system-ui,sans-serif';x.textAlign=al;x.fillStyle=col||'#17212b';x.fillText(String(s),px,y,al==='center'?660:330)};
+  x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
+  t('فاتورة كهرباء',360,60,'center','bold 38');
+  t(db.name,360,105,'center','28');t(db.phone,360,140,'center','22','#5b6773');
+  let y=190;
+  for(const [k,v] of rows){t(k,680,y,'right','26','#5b6773');t(v,40,y,'left','bold 26');x.fillStyle='#ddd';x.fillRect(40,y+18,640,1);y+=56}
+  x.fillStyle='#0f5c73';x.fillRect(40,y,640,90);
+  t('الإجمالي: '+fmt(r.total)+' ريال',360,y+57,'center','bold 34','#fff');
+  t(r.paid?'مسددة':'غير مسددة',360,y+128,'center','24',r.paid?'#1b7a3d':'#b3362c');
+  return c.toDataURL('image/png');
+}
+function invoice(id){
+  const r=db.recs.find(x=>x.id===id),url=draw(r),nm='invoice-'+r.no+'.png';
+  modal('<img src="'+url+'" alt="فاتورة"><button id="sh">مشاركة</button>'+(window.Android?'<button class="s" id="pr">طباعة / PDF</button>':'')+'<button class="s" onclick="closeM()">إغلاق</button><div class="muted">يمكنك أيضاً الضغط المطوّل على الصورة لحفظها.</div>');
+  $('#sh').onclick=async()=>{
+    if(window.Android)return Android.shareImage(url.split(',')[1],nm);
+    try{const b=await(await fetch(url)).blob();await navigator.share({files:[new File([b],nm,{type:'image/png'})]})}
+    catch(e){if(e.name!=='AbortError')toast('اضغط مطولاً على الصورة لحفظها')}
+  };
+  if(window.Android)$('#pr').onclick=()=>Android.print(url.split(',')[1],nm);
+}
+render();
+</script>
+</body>
+</html>
